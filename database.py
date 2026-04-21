@@ -63,6 +63,50 @@ def add_expense(amount, category, date, note):
     conn.close()
 
 
+def get_all_expenses():
+    """
+    Return all expense rows for the "Ausgaben" list.
+    Order: newest first by date, then newest id first.
+    """
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT id, amount, category, date, note
+        FROM expenses
+        ORDER BY date DESC, id DESC
+        """
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    return rows
+
+
+def update_expense(expense_id, amount, category, date, note):
+    """Update an existing expense row by id."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        UPDATE expenses
+        SET amount = ?, category = ?, date = ?, note = ?
+        WHERE id = ?
+        """,
+        (amount, category, date, note, expense_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def delete_expense(expense_id):
+    """Delete an expense row by id."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM expenses WHERE id = ?", (expense_id,))
+    conn.commit()
+    conn.close()
+
+
 def set_budget(category, limit_amount):
     """
     Insert or update a budget for a category.

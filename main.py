@@ -58,11 +58,11 @@ class SpendingTrackerApp(ctk.CTk):
         form_panel = ctk.CTkFrame(self, corner_radius=12)
         form_panel.grid(row=0, column=0, sticky="nsw", padx=12, pady=12)
 
-        # Right panel: charts.
-        chart_panel = ctk.CTkFrame(self, corner_radius=12)
-        chart_panel.grid(row=0, column=1, sticky="nsew", padx=(0, 12), pady=12)
-        chart_panel.grid_rowconfigure(0, weight=1)
-        chart_panel.grid_columnconfigure(0, weight=1)
+        # Right panel: tabbed area (Dashboard + Ausgaben).
+        right_panel = ctk.CTkFrame(self, corner_radius=12)
+        right_panel.grid(row=0, column=1, sticky="nsew", padx=(0, 12), pady=12)
+        right_panel.grid_rowconfigure(0, weight=1)
+        right_panel.grid_columnconfigure(0, weight=1)
 
         # ---------- Expense Form ----------
         expense_title = ctk.CTkLabel(form_panel, text="Add Expense", font=("Arial", 18, "bold"))
@@ -102,16 +102,39 @@ class SpendingTrackerApp(ctk.CTk):
         )
         self.budget_info_label.pack(fill="x", padx=12, pady=(0, 14))
 
+        # ---------- Tabs ----------
+        self.tabview = ctk.CTkTabview(right_panel)
+        self.tabview.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
+        self.tabview.add("Dashboard")
+        self.tabview.add("Ausgaben")
+
+        dashboard_tab = self.tabview.tab("Dashboard")
+        dashboard_tab.grid_rowconfigure(0, weight=1)
+        dashboard_tab.grid_columnconfigure(0, weight=1)
+
+        ausgaben_tab = self.tabview.tab("Ausgaben")
+        ausgaben_tab.grid_rowconfigure(1, weight=1)
+        ausgaben_tab.grid_columnconfigure(0, weight=1)
+
         # ---------- Charts ----------
         self.figure = Figure(figsize=(8, 5), dpi=100)
         self.ax_bar = self.figure.add_subplot(211)
         self.ax_line = self.figure.add_subplot(212)
         self.figure.tight_layout(pad=3.0)
 
-        self.canvas = FigureCanvasTkAgg(self.figure, master=chart_panel)
+        self.canvas = FigureCanvasTkAgg(self.figure, master=dashboard_tab)
         self.canvas.get_tk_widget().grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
 
+        # ---------- Expense List ("Ausgaben" tab) ----------
+        list_title = ctk.CTkLabel(ausgaben_tab, text="Alle Ausgaben", font=("Arial", 16, "bold"))
+        list_title.grid(row=0, column=0, sticky="w", padx=10, pady=(8, 6))
+
+        self.expense_list_frame = ctk.CTkScrollableFrame(ausgaben_tab)
+        self.expense_list_frame.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
+        self.expense_list_frame.grid_columnconfigure(0, weight=1)
+
         self.refresh_budget_label()
+        self.refresh_expense_list()
 
     def _build_category_selector(self, parent):
         """Create clickable preset category buttons for expense input."""
@@ -282,6 +305,7 @@ class SpendingTrackerApp(ctk.CTk):
         self.amount_entry.focus()
 
         self.refresh_charts()
+        self.refresh_expense_list()
 
     def save_budget(self):
         """Validate and save category budget."""
@@ -377,6 +401,136 @@ class SpendingTrackerApp(ctk.CTk):
         self.figure.tight_layout(pad=2.0)
         self.canvas.draw()
         self.refresh_budget_label()
+
+    def refresh_expense_list(self):
+        """Reload the 'Ausgaben' tab so it always shows current database data."""
+        # Clear old rows before rebuilding list.
+        for widget in self.expense_list_frame.winfo_children():
+            widget.destroy()
+
+        expenses = database.get_all_expenses()
+        if not expenses:
+            empty_label = ctk.CTkLabel(self.expense_list_frame, text="Noch keine Ausgaben gespeichert.")
+            empty_label.grid(row=0, column=0, padx=8, pady=8, sticky="w")
+            return
+
+        for row_index, expense in enumerate(expenses):
+            expense_id, amount, category, date_text, note = expense
+            self._create_expense_row(row_index, expense_id, amount, category, date_text, note)
+
+    def _create_expense_row(self, row_index, expense_id, amount, category, date_text, note):
+        """Create one expense row with details + Bearbeiten/Löschen buttons."""
+        row_frame = ctk.CTkFrame(self.expense_list_frame)
+        row_frame.grid(row=row_index, column=0, sticky="ew", padx=6, pady=6)
+        row_frame.grid_columnconfigure(0, weight=1)
+
+        note_text = note if note else "-"
+        text = f"{date_text} | {category} | {amount:.2f} EUR | Notiz: {note_text}"
+        info_label = ctk.CTkLabel(row_frame, text=text, anchor="w", justify="left", wraplength=620)
+        info_label.grid(row=0, column=0, padx=10, pady=10, sticky="w")
+
+        edit_btn = ctk.CTkButton(
+            row_frame,
+            text="Bearbeiten",
+            width=100,
+            command=lambda: self.open_edit_expense_popup(expense_id, amount, category, date_text, note),
+        )
+        edit_btn.grid(row=0, column=1, padx=(6, 4), pady=10)
+
+        delete_btn = ctk.CTkButton(
+            row_frame,
+            text="Löschen",
+            width=90,
+            fg_color=("firebrick3", "firebrick4"),
+            hover_color=("firebrick2", "firebrick3"),
+            command=lambda: self.delete_expense_with_confirm(expense_id),
+        )
+        delete_btn.grid(row=0, column=2, padx=(4, 10), pady=10)
+
+    def delete_expense_with_confirm(self, expense_id):
+        """Ask for confirmation, then delete expense and refresh UI."""
+        should_delete = messagebox.askyesno(
+            "Ausgabe löschen",
+            "Möchtest du diese Ausgabe wirklich löschen?",
+        )
+        if not should_delete:
+            return
+
+        database.delete_expense(expense_id)
+        self.refresh_charts()
+        self.refresh_expense_list()
+
+    def open_edit_expense_popup(self, expense_id, amount, category, date_text, note):
+        """Open popup where user can edit amount, category, date and note."""
+        popup = ctk.CTkToplevel(self)
+        popup.title("Ausgabe bearbeiten")
+        popup.geometry("360x310")
+        popup.grab_set()
+
+        amount_entry = self._labeled_entry(popup, "Amount")
+        amount_entry.insert(0, f"{amount:.2f}")
+
+        category_entry = self._labeled_entry(popup, "Category")
+        category_entry.insert(0, category)
+
+        date_entry = self._labeled_entry(popup, "Date (YYYY-MM-DD)")
+        date_entry.insert(0, date_text)
+
+        note_entry = self._labeled_entry(popup, "Note")
+        note_entry.insert(0, note if note else "")
+
+        def save_edit():
+            new_amount_text = amount_entry.get().strip()
+            new_category = category_entry.get().strip()
+            new_date = date_entry.get().strip()
+            new_note = note_entry.get().strip()
+
+            if not new_amount_text or not new_category or not new_date:
+                messagebox.showerror(
+                    "Missing Data",
+                    "Please fill amount, category, and date.",
+                    parent=popup,
+                )
+                return
+
+            try:
+                new_amount = float(new_amount_text)
+                if new_amount <= 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror(
+                    "Invalid Amount",
+                    "Amount must be a positive number.",
+                    parent=popup,
+                )
+                return
+
+            try:
+                parsed_date = datetime.strptime(new_date, "%Y-%m-%d")
+            except ValueError:
+                messagebox.showerror(
+                    "Invalid Date",
+                    "Date must follow YYYY-MM-DD format.",
+                    parent=popup,
+                )
+                return
+
+            database.update_expense(expense_id, new_amount, new_category, new_date, new_note)
+            self._warn_if_budget_exceeded(new_category, parsed_date.strftime("%Y-%m"))
+            popup.destroy()
+            self.refresh_charts()
+            self.refresh_expense_list()
+
+        button_row = ctk.CTkFrame(popup, fg_color="transparent")
+        button_row.pack(fill="x", padx=12, pady=8)
+        button_row.grid_columnconfigure((0, 1), weight=1)
+
+        ctk.CTkButton(button_row, text="Speichern", command=save_edit).grid(
+            row=0, column=0, padx=(0, 6), sticky="ew"
+        )
+        ctk.CTkButton(button_row, text="Abbrechen", command=popup.destroy).grid(
+            row=0, column=1, padx=(6, 0), sticky="ew"
+        )
 
 
 if __name__ == "__main__":
